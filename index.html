@@ -375,7 +375,23 @@ if (AUTOTEST) {
 const clock = new THREE.Clock(), tmpV = new THREE.Vector3(), headC = new THREE.Vector3(), bodyC = new THREE.Vector3();
 function inBox(p, b, pad = 0) { return p.x > b.x0 - pad && p.x < b.x1 + pad && p.y < b.y1 + pad && p.y > 0 && p.z > b.z0 - pad && p.z < b.z1 + pad; }
 let boardTick = 0;
+// If the headset didn't give us real floor height (eyes end up near y=0, inside the floor),
+// shift the play space so the player stands at a normal height.
+let heightFrames = 0;
+renderer.xr.addEventListener('sessionstart', () => (heightFrames = 0));
+const eyeV = new THREE.Vector3();
+function fixHeight() {
+  if (!renderer.xr.isPresenting || heightFrames > 45) return;
+  heightFrames++;
+  if (heightFrames !== 45) return;
+  renderer.xr.getCamera().getWorldPosition(eyeV);
+  if (eyeV.y < 0.7) {
+    const ref = renderer.xr.getReferenceSpace();
+    renderer.xr.setReferenceSpace(ref.getOffsetReferenceSpace(new XRRigidTransform({ x: 0, y: eyeV.y - 1.4, z: 0 })));
+  }
+}
 function frame() {
+  fixHeight();
   const dt = Math.min(clock.getDelta(), 0.05), now = performance.now();
 
   // track hand motion for throwing
