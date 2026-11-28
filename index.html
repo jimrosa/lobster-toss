@@ -45,7 +45,7 @@ async function setupVR() {
   if (!navigator.xr) { vrBtn.textContent = 'VR not available'; showErr('This browser has no WebXR (navigator.xr missing). Open the page in the Meta Quest Browser, with https://'); return; }
   let ok = false;
   try { ok = await navigator.xr.isSessionSupported('immersive-vr'); } catch (e) { showErr('isSessionSupported failed: ' + e.message); }
-  if (!ok) { vrBtn.textContent = 'VR not supported'; showErr('Browser says immersive VR is not supported here.\nBrowser: ' + navigator.userAgent); return; }
+  if (!ok) showErr('Browser says VR may not be supported, trying anyway. Tap ENTER VR.\nBrowser: ' + navigator.userAgent);
   vrBtn.disabled = false; vrBtn.textContent = 'ENTER VR';
   vrBtn.onclick = async () => {
     if (xrSession) { xrSession.end(); return; }
@@ -59,7 +59,7 @@ async function setupVR() {
       }
       xrSession = s; vrBtn.textContent = 'EXIT VR';
       s.addEventListener('end', () => { xrSession = null; vrBtn.textContent = 'ENTER VR'; });
-    } catch (e) { vrBtn.textContent = 'ENTER VR'; showErr('Could not start VR: ' + (e.name || '') + ' ' + e.message); }
+    } catch (e) { vrBtn.textContent = 'ENTER VR'; showErr('Could not start VR: ' + (e.name || '') + ' ' + e.message + '\nBrowser: ' + navigator.userAgent); }
   };
 }
 setupVR();
