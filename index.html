@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lobster Toss: Bonk the Uncles!</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#1d1a2e; font-family:system-ui, sans-serif; }
+  #hint { position:fixed; left:50%; top:14px; transform:translateX(-50%); color:#fff; background:rgba(0,0,0,.45);
+          padding:8px 14px; border-radius:10px; font-size:14px; pointer-events:none; text-align:center; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="hint">On Quest: tap <b>ENTER VR</b>. Hold the trigger to grab a lobster, swing, and let go to throw.<br>On a computer: click to throw.</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// ---------- setup ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: location.search.includes('autotest') });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xbfe3ff);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 100);
+camera.position.set(0, 1.75, 0.9);
+camera.lookAt(0, 1.4, -4);
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x886644, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(2, 5, 3); scene.add(sun);
+
+const box = (w, h, d, color, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color })); m.position.set(x, y, z); scene.add(m); return m; };
+
+// kitchen
+box(20, 0.02, 20, 0xc8a27a, 0, -0.01, 0);           // floor
+box(20, 6, 0.1, 0xf3e6cf, 0, 3, -7);                 // back wall
+box(0.1, 6, 20, 0xf6ead6, -6, 3, 0); box(0.1, 6, 20, 0xf6ead6, 6, 3, 0);
+for (const x of [-3.5, 3.5]) {                        // windows
+  box(1.6, 1.4, 0.05, 0x9fd8ff, x, 2.6, -6.94);
+  box(1.7, 0.08, 0.06, 0xffffff, x, 2.6, -6.9); box(0.08, 1.5, 0.06, 0xffffff, x, 2.6, -6.9);
+}
+// near counter (in front of the player) + lobster bucket
+const NEAR = { x0: -1, x1: 1, y1: 0.9, z0: -1.05, z1: -0.55 };
+box(2, 0.86, 0.5, 0x6b4a2f, 0, 0.43, -0.8); box(2.04, 0.05, 0.54, 0x2b2420, 0, 0.885, -0.8);
+const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.22, 20), new THREE.MeshLambertMaterial({ color: 0x4fa3e0 }));
+bucket.position.set(0.6, 1.02, -0.8); scene.add(bucket);
+// far counter (targets pop up behind it)
+const FAR = { x0: -3.2, x1: 3.2, y1: 0.95, z0: -4.0, z1: -3.4 };
+box(6.4, 0.9, 0.6, 0x6b4a2f, 0, 0.45, -3.7); box(6.5, 0.06, 0.66, 0x2b2420, 0, 0.93, -3.7);
+
+// ---------- canvas text helpers ----------
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function panel(w, h, pxW, pxH) {
+  const c = document.createElement('canvas'); c.width = pxW; c.height = pxH;
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+  mesh.userData.ctx = c.getContext('2d'); mesh.userData.tex = tex; return mesh;
+}
+const FONT = '"Comic Sans MS","Chalkboard SE",system-ui,sans-serif';
+
+// ---------- characters ----------
+function faceTexture(kind) {
+  return canvasTex(256, 256, (g) => {
+    const skin = kind === 'mima' ? '#f6d2b5' : '#f2bf92';
+    g.fillStyle = skin; g.beginPath(); g.arc(128, 128, 126, 0, 7); g.fill();
+    const hair = { jim: '#6b4226', joe: '#a0522d', mima: '#f1d27a' }[kind];
+    g.fillStyle = hair; g.beginPath(); g.arc(128, 128, 126, Math.PI * 1.05, Math.PI * 1.95); g.fill();
+    if (kind === 'mima') { g.fillRect(4, 100, 34, 130); g.fillRect(218, 100, 34, 130);
+      g.strokeStyle = '#333'; g.lineWidth = 7; g.beginPath(); g.arc(98, 44, 20, 0, 7); g.arc(158, 44, 20, 0, 7); g.stroke(); }
+    g.fillStyle = '#222'; g.beginPath(); g.arc(94, 120, 11, 0, 7); g.arc(162, 120, 11, 0, 7); g.fill();
+    g.strokeStyle = '#222'; g.lineWidth = 7; g.lineCap = 'round';
+    g.beginPath(); g.arc(128, 160, 40, 0.15 * Math.PI, 0.85 * Math.PI); g.stroke();
+    if (kind !== 'mima') { g.fillStyle = 'rgba(160,82,45,.35)'; g.beginPath(); g.ellipse(128, 205, 60, 26, 0, 0, 7); g.fill(); }
+  });
+}
+function nameTag(text, color) {
+  return canvasTex(256, 64, (g) => {
+    g.fillStyle = color; g.beginPath(); g.roundRect(4, 4, 248, 56, 18); g.fill();
+    g.fillStyle = '#fff'; g.font = `bold 34px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 128, 34);
+  });
+}
+const KINDS = {
+  jim:  { shirt: 0x222222, label: 'Uncle Jim', tag: '#2f6fb0', points: 1 },
+  joe:  { shirt: 0x6f7d6a, label: 'Uncle Joe', tag: '#4d8a3a', points: 1 },
+  mima: { shirt: 0xa78bfa, label: 'Mima',      tag: '#b0408a', points: -2 },
+};
+const faceTex = { jim: faceTexture('jim'), joe: faceTexture('joe'), mima: faceTexture('mima') };
+const tagTex = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, nameTag(v.label, v.tag)]));
+
+function makeCharacter() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 0.9, 20), new THREE.MeshLambertMaterial({ color: 0x222222 }));
+  body.position.y = 0.45; g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 24, 18), new THREE.MeshLambertMaterial({ color: 0xf2bf92 }));
+  head.position.y = 1.15; g.add(head);
+  const face = new THREE.Mesh(new THREE.CircleGeometry(0.25, 32), new THREE.MeshBasicMaterial({ transparent: true }));
+  face.position.set(0, 1.15, 0.265); g.add(face);
+  const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.125), new THREE.MeshBasicMaterial({ transparent: true }));
+  tag.position.set(0, 0.8, 0.31); g.add(tag);
+  g.userData = { body, head, face, tag };
+  return g;
+}
+function dress(ch, kind) {
+  const u = ch.userData; u.kind = kind;
+  u.body.material.color.setHex(KINDS[kind].shirt);
+  u.head.material.color.setHex(kind === 'mima' ? 0xf1d27a : 0xf2bf92);
+  u.face.material.map = faceTex[kind]; u.face.material.needsUpdate = true;
+  u.tag.material.map = tagTex[kind]; u.tag.material.needsUpdate = true;
+}
+
+const HIDDEN_Y = -1.05, UP_Y = 0.35;
+const holes = [-2.4, -1.2, 0, 1.2, 2.4].map((x) => {
+  const ch = makeCharacter(); ch.position.set(x, HIDDEN_Y, -4.15); scene.add(ch);
+  return { x, ch, state: 'down', t: 0, stay: 0, kind: 'jim' };
+});
+
+// ---------- scoreboard + menu ----------
+const board = panel(4.6, 1.44, 1024, 320); board.position.set(0, 3.3, -6.85); scene.add(board);
+function drawBoard(lines) {
+  const g = board.userData.ctx; g.clearRect(0, 0, 1024, 320);
+  g.fillStyle = 'rgba(255,138,61,.95)'; g.beginPath(); g.roundRect(8, 8, 1008, 304, 40); g.fill();
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `bold 88px ${FONT}`; g.fillText(lines[0], 512, 105);
+  g.font = `bold 46px ${FONT}`; g.fillText(lines[1] || '', 512, 232, 960);
+  board.userData.tex.needsUpdate = true;
+}
+const buttons = [];
+function makeButton(label, color, x, y, action) {
+  const b = panel(1.0, 0.34, 512, 174);
+  const g = b.userData.ctx;
+  g.fillStyle = color; g.beginPath(); g.roundRect(6, 6, 500, 162, 50); g.fill();
+  g.fillStyle = '#fff'; g.font = `bold 66px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, 256, 92);
+  b.userData.tex.needsUpdate = true; b.userData.action = action; b.position.set(x, y, -2.6); scene.add(b); buttons.push(b);
+  return b;
+}
+makeButton('Emma 🦄', '#ff6fa8', -0.6, 1.55, () => startGame('Emma'));
+makeButton('Ryan 🦖', '#4fa3e0', 0.6, 1.55, () => startGame('Ryan'));
+const bestLine = panel(2.4, 0.3, 1024, 128); bestLine.position.set(0, 1.18, -2.6); scene.add(bestLine);
+function showMenu(title, sub) {
+  state = 'menu'; buttons.forEach((b) => (b.visible = true)); bestLine.visible = true;
+  drawBoard([title, sub]);
+  const best = JSON.parse(localStorage.getItem('lobsterBest') || '{}');
+  const g = bestLine.userData.ctx; g.clearRect(0, 0, 1024, 128);
+  g.fillStyle = 'rgba(255,255,255,.9)'; g.beginPath(); g.roundRect(150, 14, 724, 100, 50); g.fill();
+  g.fillStyle = '#3b2a1a'; g.font = `bold 52px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(`Best:  Emma ${best.Emma ?? 0}   ·   Ryan ${best.Ryan ?? 0}`, 512, 64);
+  bestLine.userData.tex.needsUpdate = true;
+}
+
+// ---------- sound ----------
+let actx = null;
+function beep(freq, dur, type = 'square', slide = 0) {
+  try {
+    actx ??= new AudioContext();
+    const o = actx.createOscillator(), v = actx.createGain(), t = actx.currentTime;
+    o.type = type; o.frequency.setValueAtTime(freq, t); if (slide) o.frequency.exponentialRampToValueAtTime(freq * slide, t + dur);
+    v.gain.setValueAtTime(0.18, t); v.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(v).connect(actx.destination); o.start(t); o.stop(t + dur);
+  } catch {}
+}
+const sfx = { bonk: () => { beep(520, 0.18, 'square', 0.4); beep(260, 0.25, 'triangle', 0.6); },
+              oops: () => beep(200, 0.45, 'sawtooth', 0.5), throw: () => beep(700, 0.12, 'sine', 1.8),
+              thud: () => beep(110, 0.12, 'triangle', 0.7), end: () => { beep(523, .15); setTimeout(() => beep(659, .15), 150); setTimeout(() => beep(784, .3), 300); } };
+
+// ---------- lobsters ----------
+const red = new THREE.MeshLambertMaterial({ color: 0xe5332a }), dark = new THREE.MeshLambertMaterial({ color: 0xb91c1c });
+const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+function makeLobster() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.12, 6, 12), red); body.rotation.x = Math.PI / 2; g.add(body);
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.08, 10), dark); tail.rotation.x = -Math.PI / 2; tail.position.z = 0.13; g.add(tail);
+  for (const s of [-1, 1]) {
+    const claw = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), red); claw.scale.set(1, 0.6, 1.5); claw.position.set(s * 0.07, 0, -0.14); g.add(claw);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), eyeMat); eye.position.set(s * 0.02, 0.045, -0.09); g.add(eye);
+  }
+  scene.add(g); return g;
+}
+// decorative lobsters in the bucket
+for (let i = 0; i < 3; i++) { const l = makeLobster(); l.position.set(0.6 + (i - 1) * 0.05, 1.12, -0.8); l.rotation.set(-1.2, i, 0); }
+
+const flying = [];
+const GRAV = 9.8, THROW_BOOST = 1.6;
+function launch(lob, pos, vel) {
+  lob.position.copy(pos); flying.push({ lob, vel: vel.clone(), spin: new THREE.Vector3(Math.random() * 8 - 4, Math.random() * 8 - 4, 6), life: 0 });
+  sfx.throw();
+}
+
+// ---------- pop-up text ----------
+const pops = [];
+function popText(text, color, pos) {
+  const tex = canvasTex(512, 160, (g) => { g.font = `bold 96px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.lineWidth = 14; g.strokeStyle = '#fff'; g.strokeText(text, 256, 84); g.fillStyle = color; g.fillText(text, 256, 84); });
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  s.scale.set(1.2, 0.375, 1); s.position.copy(pos); scene.add(s); pops.push({ s, t: 0 });
+}
+
+// ---------- game state ----------
+let state = 'menu', player = 'Emma', score = 0, timeLeft = 0, spawnIn = 0, elapsed = 0;
+const ROUND = 60;
+function startGame(who) {
+  player = who; score = 0; timeLeft = ROUND; elapsed = 0; spawnIn = 0.8; state = 'play';
+  buttons.forEach((b) => (b.visible = false)); bestLine.visible = false;
+  holes.forEach((h) => { h.state = 'down'; h.ch.position.y = HIDDEN_Y; h.ch.rotation.x = 0; });
+  sfx.end(); updateBoard();
+}
+function updateBoard() { drawBoard([`${player}: ${score}`, `⏱ ${Math.ceil(timeLeft)}s   ·   bonk the uncles, not Mima!`]); }
+function endGame() {
+  const best = JSON.parse(localStorage.getItem('lobsterBest') || '{}');
+  const isBest = score > (best[player] ?? 0);
+  if (isBest) { best[player] = score; localStorage.setItem('lobsterBest', JSON.stringify(best)); }
+  holes.forEach((h) => { if (h.state !== 'down') h.state = 'lower'; });
+  sfx.end();
+  showMenu(`${player} scored ${score}!`, isBest ? '🏆 New best! Who\'s next?' : 'Who\'s next?');
+}
+
+function spawn() {
+  const free = holes.filter((h) => h.state === 'down');
+  if (!free.length) return;
+  const h = free[Math.floor(Math.random() * free.length)];
+  const r = Math.random();
+  h.kind = r < 0.45 ? 'jim' : r < 0.83 ? 'joe' : 'mima';
+  dress(h.ch, h.kind);
+  const speedUp = Math.min(elapsed / ROUND, 1);
+  h.state = 'rise'; h.t = 0; h.stay = 2.4 - speedUp * 1.0 + Math.random() * 0.5; h.ch.rotation.x = 0;
+}
+
+function bonk(h, lobPos) {
+  const pts = KINDS[h.kind].points;
+  score = Math.max(0, score + pts);
+  h.state = 'hit'; h.t = 0;
+  if (pts > 0) { sfx.bonk(); popText(['BONK!', 'GOTCHA!', 'BOOP!', '+1'][Math.floor(Math.random() * 4)], '#ff8a3d', lobPos.clone().add(new THREE.Vector3(0, 0.4, 0))); }
+  else { sfx.oops(); popText('Not Mima! -2', '#b0408a', lobPos.clone().add(new THREE.Vector3(0, 0.4, 0))); }
+  buzzAll(pts > 0 ? 0.6 : 1.0, pts > 0 ? 80 : 250);
+  updateBoard();
+}
+
+// ---------- VR controllers ----------
+const hands = [];
+const handMat = new THREE.MeshLambertMaterial({ color: 0xffd76e });
+for (let i = 0; i < 2; i++) {
+  const ctrl = renderer.xr.getController(i);
+  const grip = renderer.xr.getControllerGrip(i);
+  const ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -4)]), new THREE.LineBasicMaterial({ color: 0xffffff }));
+  ctrl.add(ray);
+  grip.add(new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), handMat));
+  scene.add(ctrl, grip);
+  const hand = { ctrl, grip, ray, held: null, hist: [], source: null };
+  ctrl.addEventListener('connected', (e) => (hand.source = e.data));
+  ctrl.addEventListener('disconnected', () => (hand.source = null));
+  ctrl.addEventListener('selectstart', () => onSelectStart(hand));
+  ctrl.addEventListener('selectend', () => onSelectEnd(hand));
+  hands.push(hand);
+}
+function buzzAll(intensity, ms) {
+  for (const h of hands) { const a = h.source?.gamepad?.hapticActuators?.[0]; try { a?.pulse(intensity, ms); } catch {} }
+}
+const raycaster = new THREE.Raycaster(), tmpM = new THREE.Matrix4();
+function onSelectStart(hand) {
+  if (state !== 'play') {
+    tmpM.identity().extractRotation(hand.ctrl.matrixWorld);
+    raycaster.ray.origin.setFromMatrixPosition(hand.ctrl.matrixWorld);
+    raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tmpM);
+    const hit = raycaster.intersectObjects(buttons.filter((b) => b.visible))[0];
+    if (hit) hit.object.userData.action();
+    return;
+  }
+  if (hand.held) return;
+  const lob = makeLobster(); lob.position.set(0, 0, -0.06); hand.grip.add(lob); hand.held = lob; hand.hist = [];
+}
+function onSelectEnd(hand) {
+  if (!hand.held) return;
+  const lob = hand.held; hand.held = null;
+  const pos = new THREE.Vector3(); lob.getWorldPosition(pos);
+  const q = new THREE.Quaternion(); lob.getWorldQuaternion(q);
+  hand.grip.remove(lob); scene.add(lob); lob.quaternion.copy(q);
+  // velocity from ~60ms of motion history
+  const now = performance.now(), h = hand.hist;
+  let old = h[0]; for (const s of h) if (now - s.t >= 60) old = s;
+  const vel = new THREE.Vector3();
+  if (old) { const dt = Math.max((now - old.t) / 1000, 0.011); vel.copy(pos).sub(old.p).divideScalar(dt).multiplyScalar(THROW_BOOST); }
+  if (vel.length() < 1.2) { scene.remove(lob); return; } // just let go, no throw
+  launch(lob, pos, vel);
+}
+
+// ---------- desktop play (mouse) ----------
+const mouse = new THREE.Vector2();
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (renderer.xr.isPresenting) return;
+  mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(mouse, camera);
+  if (state !== 'play') { const hit = raycaster.intersectObjects(buttons.filter((b) => b.visible))[0]; if (hit) hit.object.userData.action(); return; }
+  desktopThrow(raycaster.ray.direction);
+});
+function desktopThrow(dir) {
+  const start = camera.position.clone().add(new THREE.Vector3(0.15, -0.25, -0.3));
+  // aim where the mouse ray meets the target plane, then solve an arc to land there
+  const t = (-4.15 - camera.position.z) / dir.z;
+  const target = camera.position.clone().add(dir.clone().multiplyScalar(t));
+  const flight = 0.55, vel = target.sub(start).divideScalar(flight); vel.y += 0.5 * GRAV * flight;
+  launch(makeLobster(), start, vel);
+}
+
+// ---------- autotest (?autotest) : plays itself so the game can be checked without a headset ----------
+const AUTOTEST = new URLSearchParams(location.search).has('autotest');
+if (AUTOTEST) {
+  window.__test = { throws: 0, hits: 0, errors: [] };
+  addEventListener('error', (e) => window.__test.errors.push(String(e.message)));
+  setTimeout(() => startGame('Ryan'), 300);
+  setInterval(() => (document.title = 'TEST ' + JSON.stringify({ ...window.__test, score, state, flying: flying.length })), 200);
+  setInterval(() => {
+    if (state !== 'play') return;
+    const up = holes.find((h) => h.state === 'up' && h.kind !== 'mima');
+    if (!up) return;
+    const p = up.ch.position.clone(); p.y += 1.15;
+    desktopThrow(p.sub(camera.position).normalize()); window.__test.throws++;
+  }, 450);
+}
+
+// ---------- loop ----------
+const clock = new THREE.Clock(), tmpV = new THREE.Vector3(), headC = new THREE.Vector3(), bodyC = new THREE.Vector3();
+function inBox(p, b, pad = 0) { return p.x > b.x0 - pad && p.x < b.x1 + pad && p.y < b.y1 + pad && p.y > 0 && p.z > b.z0 - pad && p.z < b.z1 + pad; }
+let boardTick = 0;
+function frame() {
+  const dt = Math.min(clock.getDelta(), 0.05), now = performance.now();
+
+  // track hand motion for throwing
+  for (const h of hands) {
+    h.grip.getWorldPosition(tmpV); h.hist.push({ p: tmpV.clone(), t: now });
+    while (h.hist.length > 12) h.hist.shift();
+    h.ray.visible = state !== 'play';
+  }
+
+  if (state === 'play') {
+    elapsed += dt; timeLeft -= dt;
+    spawnIn -= dt;
+    if (spawnIn <= 0) { spawn(); const s = Math.min(elapsed / ROUND, 1); spawnIn = 1.3 - s * 0.6 + Math.random() * 0.5; }
+    boardTick -= dt; if (boardTick <= 0) { updateBoard(); boardTick = 0.25; }
+    if (timeLeft <= 0) endGame();
+  }
+
+  // pop-up characters
+  for (const h of holes) {
+    const y = h.ch.position;
+    if (h.state === 'rise') { y.y = Math.min(UP_Y, y.y + dt * 5); if (y.y >= UP_Y) { h.state = 'up'; h.t = 0; } }
+    else if (h.state === 'up') { h.t += dt; h.ch.rotation.z = Math.sin(h.t * 6) * 0.05; if (h.t > h.stay) h.state = 'lower'; }
+    else if (h.state === 'lower') { y.y = Math.max(HIDDEN_Y, y.y - dt * 4); if (y.y <= HIDDEN_Y) { h.state = 'down'; h.ch.rotation.set(0, 0, 0); } }
+    else if (h.state === 'hit') { h.t += dt; h.ch.rotation.x = -Math.min(h.t * 6, 0.9); if (h.t > 0.35) { y.y = Math.max(HIDDEN_Y, y.y - dt * 5); if (y.y <= HIDDEN_Y) { h.state = 'down'; h.ch.rotation.set(0, 0, 0); } } }
+  }
+
+  // flying lobsters
+  for (let i = flying.length - 1; i >= 0; i--) {
+    const f = flying[i], p = f.lob.position;
+    f.vel.y -= GRAV * dt; p.addScaledVector(f.vel, dt); f.life += dt;
+    f.lob.rotation.x += f.spin.x * dt; f.lob.rotation.y += f.spin.y * dt;
+    let done = false;
+    for (const h of holes) {
+      if (h.state !== 'rise' && h.state !== 'up') continue;
+      headC.set(h.x, h.ch.position.y + 1.15, h.ch.position.z);
+      bodyC.set(h.x, h.ch.position.y + 0.75, h.ch.position.z);
+      if ((p.distanceTo(headC) < 0.36 || p.distanceTo(bodyC) < 0.36) && p.y > FAR.y1) { bonk(h, p); if (AUTOTEST) window.__test.hits++; done = true; break; }
+    }
+    if (!done && (inBox(p, FAR) || (f.life > 0.15 && inBox(p, NEAR)))) { sfx.thud(); done = true; }
+    if (!done && (p.y < 0 || p.z < -7 || f.life > 4)) done = true;
+    if (done) { scene.remove(f.lob); flying.splice(i, 1); }
+  }
+
+  for (let i = pops.length - 1; i >= 0; i--) {
+    const o = pops[i]; o.t += dt; o.s.position.y += dt * 0.6; o.s.material.opacity = 1 - o.t / 0.9;
+    if (o.t > 0.9) { scene.remove(o.s); o.s.material.map.dispose(); pops.splice(i, 1); }
+  }
+
+  renderer.render(scene, camera);
+}
+if (AUTOTEST) setInterval(frame, 16); else renderer.setAnimationLoop(frame);
+if (AUTOTEST) renderer.setAnimationLoop(() => renderer.render(scene, camera));
+
+showMenu('Lobster Toss!', 'Bonk the uncles 🦞  ·  don\'t bonk Mima!');
+</script>
+</body>
+</html>
