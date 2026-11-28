@@ -101,6 +101,12 @@ const KINDS = {
   mima: { shirt: 0xa78bfa, label: 'Mima',      tag: '#b0408a', points: -2 },
 };
 const faceTex = { jim: faceTexture('jim'), joe: faceTexture('joe'), mima: faceTexture('mima') };
+// real photo faces (fall back to the cartoon faces above if a photo fails to load)
+const photoLoader = new THREE.TextureLoader();
+for (const k of ['jim', 'joe', 'mima']) photoLoader.load(`faces/${k}.jpg`, (t) => {
+  t.colorSpace = THREE.SRGBColorSpace; faceTex[k] = t;
+  for (const hole of holes) if (hole.ch.userData.kind === k) dress(hole.ch, k);
+});
 const tagTex = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, nameTag(v.label, v.tag)]));
 
 function makeCharacter() {
@@ -109,8 +115,8 @@ function makeCharacter() {
   body.position.y = 0.45; g.add(body);
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 24, 18), new THREE.MeshLambertMaterial({ color: 0xf2bf92 }));
   head.position.y = 1.15; g.add(head);
-  const face = new THREE.Mesh(new THREE.CircleGeometry(0.25, 32), new THREE.MeshBasicMaterial({ transparent: true }));
-  face.position.set(0, 1.15, 0.265); g.add(face);
+  const face = new THREE.Mesh(new THREE.CircleGeometry(0.27, 40), new THREE.MeshBasicMaterial({ transparent: true }));
+  face.position.set(0, 1.15, 0.27); g.add(face);
   const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.125), new THREE.MeshBasicMaterial({ transparent: true }));
   tag.position.set(0, 0.8, 0.31); g.add(tag);
   g.userData = { body, head, face, tag };
@@ -119,7 +125,7 @@ function makeCharacter() {
 function dress(ch, kind) {
   const u = ch.userData; u.kind = kind;
   u.body.material.color.setHex(KINDS[kind].shirt);
-  u.head.material.color.setHex(kind === 'mima' ? 0xf1d27a : 0xf2bf92);
+  u.head.material.color.setHex({ jim: 0x6b4226, joe: 0xa0522d, mima: 0xf1d27a }[kind]);
   u.face.material.map = faceTex[kind]; u.face.material.needsUpdate = true;
   u.tag.material.map = tagTex[kind]; u.tag.material.needsUpdate = true;
 }
