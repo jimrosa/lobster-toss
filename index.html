@@ -6,6 +6,11 @@
 <title>Lobster Toss: Bonk the Uncles!</title>
 <style>
   html, body { margin:0; height:100%; overflow:hidden; background:#1d1a2e; font-family:system-ui, sans-serif; }
+  #vr { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); z-index:1000; font:bold 30px system-ui,sans-serif;
+        padding:22px 54px; border-radius:999px; border:4px solid #fff; background:#ff8a3d; color:#fff; cursor:pointer; }
+  #vr:disabled { background:#777; }
+  #log { position:fixed; left:12px; right:12px; bottom:120px; z-index:1000; color:#fff; background:rgba(180,20,20,.85);
+         font:18px/1.4 monospace; padding:10px 14px; border-radius:10px; white-space:pre-wrap; display:none; }
   #hint { position:fixed; left:50%; top:14px; transform:translateX(-50%); color:#fff; background:rgba(0,0,0,.45);
           padding:8px 14px; border-radius:10px; font-size:14px; pointer-events:none; text-align:center; }
 </style>
@@ -17,10 +22,11 @@
 </script>
 </head>
 <body>
-<div id="hint">On Quest: tap <b>ENTER VR</b>. Hold the trigger to grab a lobster, swing, and let go to throw.<br>On a computer: click to throw.</div>
+<button id="vr" disabled>Checking VR…</button>
+<div id="log"></div>
+<div id="hint">On Quest: tap the orange <b>ENTER VR</b> button. Hold the trigger to grab a lobster, swing, and let go to throw.<br>On a computer: click to throw.</div>
 <script type="module">
 import * as THREE from 'three';
-import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 // ---------- setup ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: location.search.includes('autotest') });
@@ -29,7 +35,34 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 document.body.appendChild(renderer.domElement);
-document.body.appendChild(VRButton.createButton(renderer));
+// ---- Enter VR button with on-screen error reporting ----
+const vrBtn = document.getElementById('vr'), logEl = document.getElementById('log');
+function showErr(msg) { logEl.style.display = 'block'; logEl.textContent += (logEl.textContent ? '\n' : '') + msg; }
+addEventListener('error', (e) => showErr('Error: ' + e.message));
+addEventListener('unhandledrejection', (e) => showErr('Error: ' + (e.reason?.message || e.reason)));
+let xrSession = null;
+async function setupVR() {
+  if (!navigator.xr) { vrBtn.textContent = 'VR not available'; showErr('This browser has no WebXR (navigator.xr missing). Open the page in the Meta Quest Browser, with https://'); return; }
+  let ok = false;
+  try { ok = await navigator.xr.isSessionSupported('immersive-vr'); } catch (e) { showErr('isSessionSupported failed: ' + e.message); }
+  if (!ok) { vrBtn.textContent = 'VR not supported'; showErr('Browser says immersive VR is not supported here.'); return; }
+  vrBtn.disabled = false; vrBtn.textContent = 'ENTER VR';
+  vrBtn.onclick = async () => {
+    if (xrSession) { xrSession.end(); return; }
+    vrBtn.textContent = 'Starting…';
+    try {
+      const s = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
+      try { await renderer.xr.setSession(s); }
+      catch (e) { // some setups refuse local-floor: retry with plain 'local'
+        showErr('local-floor failed (' + e.message + '), retrying with local');
+        renderer.xr.setReferenceSpaceType('local'); await renderer.xr.setSession(s);
+      }
+      xrSession = s; vrBtn.textContent = 'EXIT VR';
+      s.addEventListener('end', () => { xrSession = null; vrBtn.textContent = 'ENTER VR'; });
+    } catch (e) { vrBtn.textContent = 'ENTER VR'; showErr('Could not start VR: ' + (e.name || '') + ' ' + e.message); }
+  };
+}
+setupVR();
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xbfe3ff);
